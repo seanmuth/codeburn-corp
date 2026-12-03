@@ -31,20 +31,10 @@ import { renderDashboard } from './dashboard.js'
 import { renderOverview } from './overview.js'
 import { runWebDashboard } from './web-dashboard.js'
 import { homedir, hostname } from 'os'
-import { runShareServer } from './sharing/share-run.js'
-import { addRemote, linkRemote, pullDevices, renderDevices, summarizeDeviceUsage } from './sharing/host.js'
-import { browse } from './sharing/discovery.js'
-import { promptChoice } from './sharing/prompt.js'
-import { loadOrCreateIdentity } from './sharing/identity.js'
-import { pairingCode } from './sharing/pairing.js'
-import { ShareController } from './sharing/share-controller.js'
-import { getSharingDir, loadRemotes, saveRemotes } from './sharing/store.js'
-import type { UsageQuery } from './sharing/share-server.js'
 import { formatDateRangeLabel, parseDateRangeFlags, parseDayFlag, parseDaysFlag, getDateRange, periodInfoFromQuery, toPeriod, type Period } from './cli-date.js'
 import { runOptimize } from './optimize.js'
 import { registerActCommands } from './act/cli.js'
 import { registerGuardCommands } from './guard/cli.js'
-import { registerSyncCommands } from './sync/cli.js'
 import { registerPluginCommands, registerLoadedPluginCommands } from './plugins/cli.js'
 import { runContextCommand } from './context-tree.js'
 import { renderCompare } from './compare.js'
@@ -966,133 +956,12 @@ program
     await renderDashboard(period, opts.provider, opts.refresh, opts.project, opts.exclude, customRange, customRangeLabel, daySelection?.day, autoPeriod)
   })
 
-program
-  .command('share [action]')
-  .description("Securely share this device's usage with your other devices. Actions: status. Supports --format json for status.")
-  .option('--port <number>', 'Port to listen on', parseInteger, 7777)
-  .option('--pair', 'Open a pairing window and print a PIN to add a new device')
-  .option('--always', 'Keep sharing until stopped (default stops after 10 min idle)')
-  .option('--format <format>', 'Output format: text, json', 'text')
-  .action(async (action: string | undefined, opts) => {
-    assertFormat(opts.format, ['text', 'json'], 'share')
-    if (action === 'status') {
-      const share = new ShareController(async () => ({}), opts.port)
-      const status = await share.status()
-      if (opts.format === 'json') {
-        console.log(JSON.stringify(status))
-        return
-      }
-      console.log(`\n  Sharing: ${status.sharing ? 'on' : 'off'}\n  Name: ${status.name}\n  Port: ${status.port}\n  Paired peers: ${status.peers}\n`)
-      return
-    }
-    if (action !== undefined) {
-      process.stderr.write('codeburn share: unknown action. Valid values: status.\n')
-      process.exit(1)
-    }
-    if (opts.format === 'json') {
-      process.stderr.write('codeburn share: --format json is only supported for `share status`.\n')
-      process.exit(1)
-    }
-    await runShareServer({ port: opts.port, pair: !!opts.pair, always: !!opts.always })
-  })
-
-program
-  .command('devices [action] [target]')
-  .description('Combined usage across your devices. Actions: scan | add (find nearby & pair) | add <host> --pin <pin> (manual) | rm <name>. Supports --format json for read-only output and scan.')
-  .option('--pin <pin>', 'Pairing PIN shown on the device you are adding')
-  .option('-p, --period <period>', 'Period: today, week, 30days, month, all, lifetime', 'month')
-  .option('--port <number>', 'Default port when adding a device', parseInteger, 7777)
-  .option('--format <format>', 'Output format: text, json', 'text')
-  .action(async (action: string | undefined, target: string | undefined, opts) => {
-    assertFormat(opts.format, ['text', 'json'], 'devices')
-    await loadPricing()
-    if (action === 'scan') {
-      const dir = getSharingDir()
-      const id = await loadOrCreateIdentity(dir)
-      const pairedFps = new Set((await loadRemotes(dir)).map((r) => r.fingerprint))
-      const found = (await browse(2500))
-        .filter((d) => d.fingerprint !== id.fingerprint)
-        .map((d) => ({
-          name: d.name,
-          host: d.host,
-          port: d.port,
-          fingerprint: d.fingerprint,
-          code: pairingCode(id.fingerprint, d.fingerprint),
-          paired: pairedFps.has(d.fingerprint),
-        }))
-      if (opts.format === 'json') {
-        console.log(JSON.stringify({ found }))
-        return
-      }
-      if (found.length === 0) {
-        console.log('\n  No devices found. On the other Mac run `codeburn share`, and make sure both are on the same Wi-Fi.\n')
-        return
-      }
-      process.stdout.write('\n  Found devices:\n')
-      for (const d of found) {
-        process.stdout.write(`    ${d.name} (${d.host}:${d.port}) ${d.paired ? '[paired]' : `[code ${d.code}]`}\n`)
-      }
-      process.stdout.write('\n')
-      return
-    }
-    if (opts.format === 'json' && action !== undefined) {
-      process.stderr.write('codeburn devices: --format json is only supported for read-only devices output and scan.\n')
-      process.exit(1)
-    }
-    if (action === 'add') {
-      if (target && opts.pin) {
-        const device = await addRemote(target, opts.pin, { defaultPort: opts.port })
-        console.log(`\n  Paired with "${device.name}" (${device.host}:${device.port}).\n`)
-        return
-      }
-      process.stdout.write('\n  Looking for devices on your network...\n')
-      const found = await browse(3000)
-      if (found.length === 0) {
-        console.error('  No devices found. On the other Mac run `codeburn share`, and make sure both are on the same Wi-Fi.\n')
-        process.exit(1)
-      }
-      let chosen = found[0]!
-      if (found.length > 1) {
-        found.forEach((d, i) => process.stdout.write(`    ${i + 1}) ${d.name} (${d.host})\n`))
-        const n = await promptChoice('  Connect to which? [number]', found.length)
-        if (n < 1) {
-          console.error('  Cancelled.\n')
-          process.exit(1)
-        }
-        chosen = found[n - 1]!
-      }
-      const device = await linkRemote(chosen, {
-        onCode: (code) =>
-          process.stdout.write(`\n  Connecting to "${chosen.name}". Confirm this code on that device:  ${code}\n  Waiting for approval...\n`),
-      })
-      console.log(`\n  Paired with "${device.name}".\n`)
-      return
-    }
-    if (action === 'rm' || action === 'remove') {
-      const remotes = await loadRemotes()
-      const next = remotes.filter((r) => r.name !== target && `${r.host}:${r.port}` !== target)
-      await saveRemotes(next)
-      console.log(`\n  Removed ${remotes.length - next.length} device(s).\n`)
-      return
-    }
-    const localGetUsage = async (q: { period?: string; from?: string; to?: string }) => {
-      const customRange = parseDateRangeFlags(q.from, q.to)
-      const periodInfo = customRange
-        ? { range: customRange, label: formatDateRangeLabel(q.from, q.to) }
-        : getDateRange(toPeriod(q.period ?? opts.period))
-      return buildMenubarPayloadForRange(periodInfo, { provider: 'all', optimize: false })
-    }
-    const results = await pullDevices(localGetUsage, { period: opts.period }, hostname(), {})
-    if (opts.format === 'json') {
-      console.log(JSON.stringify(summarizeDeviceUsage(results)))
-      return
-    }
-    process.stdout.write('\n' + renderDevices(results))
-  })
+// codeburn-corp: the `share` and `devices` commands (LAN sharing over mDNS with a
+// 0.0.0.0 listener) are removed in this fork.
 
 program
   .command('identity [action]')
-  .description('Show this device identity for sharing; `identity list` shows the Claude accounts codeburn has observed')
+  .description('`identity list` shows the Claude accounts codeburn has observed')
   .option('--format <format>', 'Output format: text, json', 'text')
   .addOption(new Option('--config-dir <dir>').hideHelp())
   .addOption(new Option('--plan <label>').hideHelp())
@@ -1114,13 +983,9 @@ program
       process.stderr.write(`codeburn identity: unknown action "${action}". Use \`codeburn identity list\`.\n`)
       process.exit(1)
     }
-    const id = await loadOrCreateIdentity(getSharingDir())
-    const publicIdentity = { name: id.name, fingerprint: id.fingerprint }
-    if (opts.format === 'json') {
-      console.log(JSON.stringify(publicIdentity))
-      return
-    }
-    console.log(`\n  Name: ${publicIdentity.name}\n  Fingerprint: ${publicIdentity.fingerprint}\n`)
+    // codeburn-corp: the device identity used for LAN sharing is removed.
+    process.stderr.write('codeburn identity: device sharing is disabled in codeburn-corp. Use `codeburn identity list`.\n')
+    process.exit(1)
   })
 
 program
@@ -1437,46 +1302,8 @@ program
       if (useSnapshot && corpus && !snapshot && payload.stale !== true && payload.hydration === undefined && isSessionHydrationComplete()) {
         await saveStatusSnapshot(corpus.hash, corpus.newestMtimeMs, corpus.observedAtMs, queryKey, STATUS_SNAPSHOT_SEMANTIC_KEY, payload)
       }
-      if (opts.scope === 'combined') {
-        // Combined multi-device usage is best-effort enrichment on the menubar's
-        // hot path. Never let pulling peers (or a corrupt remotes store) take
-        // down the base local payload: on any failure, emit local data with
-        // `combined` omitted so the menubar always gets a valid response.
-        try {
-          const query: UsageQuery = customRange
-            ? { from: opts.from, to: opts.to }
-            : daySelection
-            ? { from: daySelection.day, to: daySelection.day }
-            : { period: opts.period }
-          const localGetUsage = async (): Promise<typeof payload> => payload
-          const results = await pullDevices(localGetUsage, query, hostname(), {})
-          payload.combined = summarizeDeviceUsage(results, {
-            start: toDateString(periodInfo.range.start),
-            end: toDateString(periodInfo.range.end),
-          })
-          if (opts.combinedDetails) {
-            payload.combinedDevices = results.map((device) => {
-              // The local result references `payload` itself. Strip the
-              // enrichment fields before nesting it, otherwise JSON.stringify
-              // would follow combinedDevices back into the root payload.
-              const detail = device.payload as unknown as typeof payload | undefined
-              const detailPayload = detail === undefined ? undefined : (() => {
-                const { combined: _combined, combinedDevices: _combinedDevices, ...rest } = detail
-                return rest as typeof payload
-              })()
-              return {
-                id: device.id,
-                name: device.name,
-                local: device.local,
-                ...(device.error !== undefined ? { error: device.error } : {}),
-                ...(detailPayload !== undefined ? { payload: detailPayload } : {}),
-              }
-            })
-          }
-        } catch {
-          // best-effort only: the local payload is still emitted below
-        }
-      }
+      // codeburn-corp: `--scope combined` no longer pulls paired devices (sharing
+      // is removed); it emits the local payload, as upstream does on a failed pull.
       // Attached last: the snapshot and the per-device payloads above must not
       // carry this machine's sync status.
       const { cursorSyncStatus } = await import('./cursor-sync.js')
@@ -1702,6 +1529,13 @@ program
   .option('--local', 'With --check: no network, compare against this CLI\'s version')
   .option('--json', 'One JSON object per line on stdout')
   .action(async (opts: Partial<Record<Component | 'all' | 'check' | 'local' | 'json', boolean>>) => {
+    // codeburn-corp: self-update would install upstream codeburn@latest over this
+    // fork (and pull app binaries from GitHub). Update by rebuilding the fork.
+    if (process.env['CODEBURN_CORP_ALLOW_UPDATE'] !== '1') {
+      process.stderr.write('codeburn update is disabled in codeburn-corp: it would replace this fork with upstream codeburn@latest.\nUpdate by pulling the fork, reviewing the diff, and reinstalling it.\n')
+      process.exitCode = 1
+      return
+    }
     const picked = COMPONENTS.filter(c => opts[c])
     process.exitCode = await runUpdate({
       components: opts.all || picked.length === 0 ? COMPONENTS : picked,
@@ -3498,7 +3332,7 @@ program
 
 registerActCommands(program)
 registerGuardCommands(program)
-registerSyncCommands(program)
+// codeburn-corp: `codeburn sync` (push to a remote receiver) is removed.
 registerPluginCommands(program)
 
 program

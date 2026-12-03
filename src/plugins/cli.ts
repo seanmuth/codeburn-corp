@@ -21,9 +21,6 @@ import { tmpdir } from 'os'
 
 import { defaultPluginsDir, loadPlugins, currentCliVersion, verifyPlugin, readPluginManifestRaw, type PluginLoad } from './loader.js'
 import { parsePluginManifest, PLUGIN_NAME, type PluginManifest } from './manifest.js'
-import { readSyncConfig } from '../sync/config.js'
-import { createCredentialStore } from '../sync/credentials.js'
-import { fetchOidcConfig, refreshToken } from '../sync/auth.js'
 
 export function registerPluginCommands(program: Command): void {
   const plugin = program
@@ -148,7 +145,7 @@ export function registerPluginCommands(program: Command): void {
 
   plugin
     .command('add <source>')
-    .description('Install a plugin from a local path or the org receiver')
+    .description('Install a plugin from a local path')
     .option('--dir <path>', 'Override the plugins directory')
     .action(async (source: string, opts: { dir?: string }) => {
       const pluginsDir = opts.dir ?? defaultPluginsDir()
@@ -365,152 +362,10 @@ async function addLocal(sourcePath: string, pluginsDir: string): Promise<void> {
   await verifyAndInstall(sourcePath, pluginsDir)
 }
 
-/// Install from the org receiver (remote flow).
-async function addRemote(name: string, pluginsDir: string): Promise<void> {
-  // Read sync config
-  const config = readSyncConfig()
-  if (!config) {
-    throw new Error('Sync not configured. Run `codeburn sync setup <url>` first.')
-  }
-
-  // Refresh token
-  const store = createCredentialStore()
-  const rt = store.retrieve()
-  if (!rt) {
-    throw new Error('No auth token found. Run `codeburn sync setup` to authenticate.')
-  }
-
-  const oidc = await fetchOidcConfig(config.issuer)
-  const tokens = await refreshToken(oidc.token_endpoint, rt, config.clientId)
-
-  // Store rotated token
-  if (tokens.refresh_token && tokens.refresh_token !== rt) {
-    store.store(tokens.refresh_token)
-  }
-
-  // Fetch manifest
-  const manifestUrl = `${config.baseUrl}/plugin/${name}/manifest`
-  const manifestResp = await fetch(manifestUrl, {
-    headers: { 'Authorization': `Bearer ${tokens.access_token}` },
-  })
-
-  if (!manifestResp.ok) {
-    let msg = `HTTP ${manifestResp.status}`
-    try {
-      const body = await manifestResp.text()
-      const json = JSON.parse(body)
-      msg = json.error ?? json.message ?? msg
-    } catch {}
-    throw new Error(`Failed to fetch plugin manifest: ${msg}`)
-  }
-
-  // A manifest is a few hundred bytes; cap the read so a misbehaving server
-  // cannot balloon memory before parsing.
-  const manifestText = await manifestResp.text()
-  if (manifestText.length > 64 * 1024) {
-    throw new Error('Plugin manifest response exceeds 64 KB; refusing')
-  }
-  const manifestData = JSON.parse(manifestText) as Record<string, unknown>
-  const manifestSha = typeof manifestData.sha256 === 'string' ? manifestData.sha256 : ''
-  const manifestSize = typeof manifestData.size === 'number' ? manifestData.size : 0
-
-  if (!manifestSha) {
-    throw new Error('Manifest missing sha256')
-  }
-
-  // Download tarball
-  const downloadUrl = `${config.baseUrl}/plugin/${name}/download`
-  const downloadResp = await fetch(downloadUrl, {
-    headers: { 'Authorization': `Bearer ${tokens.access_token}` },
-  })
-
-  if (!downloadResp.ok) {
-    throw new Error(`Failed to download plugin: HTTP ${downloadResp.status}`)
-  }
-
-  // Check content-length
-  const contentLength = downloadResp.headers.get('content-length')
-  const size = contentLength ? parseInt(contentLength, 10) : 0
-  if (size > 50 * 1024 * 1024) {
-    throw new Error(`Plugin tarball exceeds 50 MB limit (${size} bytes)`)
-  }
-
-  // Download and hash
-  const buffer = await downloadResp.arrayBuffer()
-  const bytes = new Uint8Array(buffer)
-
-  if (bytes.length > 50 * 1024 * 1024) {
-    throw new Error(`Plugin tarball exceeds 50 MB limit (${bytes.length} bytes)`)
-  }
-
-  // Verify sha256
-  const headerSha = downloadResp.headers.get('x-codeburn-sha256') || ''
-  const computed = createHash('sha256').update(bytes).digest('hex')
-  if (computed !== manifestSha || computed !== headerSha) {
-    throw new Error(`Plugin tarball integrity check failed (sha256 mismatch)`)
-  }
-
-  // Extract to temp dir
-  const tempDir = await mkdtemp(join(tmpdir(), 'codeburn-plugin-'))
-  try {
-    const tarFile = join(tempDir, 'plugin.tar.gz')
-    await writeFile(tarFile, bytes)
-
-    // Validate tarball entries before extraction (prevent directory traversal)
-    await validateTarEntries(tarFile)
-
-    // Extract tar
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(tarBin(), ['-xzf', tarFile, '-C', tempDir])
-      child.on('error', reject)
-      child.on('exit', (code) => {
-        if (code === 0) resolve()
-        else reject(new Error(`tar extraction failed with exit code ${code}`))
-      })
-    })
-
-    // Determine plugin root: if single top-level dir, use that; else use tempDir
-    const extracted = await readdir(tempDir)
-    const dirs = extracted.filter(f => f !== 'plugin.tar.gz')
-
-    let pluginRoot: string
-    if (dirs.length === 1) {
-      const stat_ = await stat(join(tempDir, dirs[0]))
-      if (stat_.isDirectory()) {
-        pluginRoot = join(tempDir, dirs[0])
-      } else {
-        throw new Error('Tarball must contain either a single top-level directory or files at root')
-      }
-    } else if (dirs.length > 1) {
-      // Files or multiple dirs at root
-      const allFiles = await readdir(tempDir)
-      if (allFiles.some(f => f.startsWith('codeburn-plugin'))) {
-        pluginRoot = tempDir
-      } else {
-        throw new Error('Tarball must contain either a single top-level directory or files at root')
-      }
-    } else {
-      throw new Error('Tarball is empty')
-    }
-
-    // Verify manifest name matches requested name
-    const { raw, reason } = await readPluginManifestRaw(pluginRoot)
-    if (reason) {
-      throw new Error(`Could not read plugin manifest: ${reason}`)
-    }
-    const parsed = parsePluginManifest(raw, 'codeburn-plugin.json')
-    if (!parsed.ok) {
-      throw new Error(`Invalid plugin manifest: ${parsed.reason}`)
-    }
-    if (parsed.manifest.name !== name) {
-      throw new Error(`Plugin name mismatch: expected "${name}", got "${parsed.manifest.name}"`)
-    }
-
-    // Install
-    await verifyAndInstall(pluginRoot, pluginsDir)
-  } finally {
-    await rm(tempDir, { recursive: true, force: true })
-  }
+/// codeburn-corp: the org-receiver (remote) install flow is removed. It
+/// authenticated with the `codeburn sync` OAuth token, and sync is removed.
+async function addRemote(name: string, _pluginsDir: string): Promise<void> {
+  throw new Error(`Remote plugin install is disabled in codeburn-corp. Install "${name}" from a local path instead.`)
 }
 
 // Re-export so consumers can pin the version pinned by the socket itself.

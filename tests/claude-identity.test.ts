@@ -12,8 +12,6 @@ import {
 } from '../src/claude-identity.js'
 import { readKeychainPassword } from '../src/quota/security.js'
 import { parseAllSessions } from '../src/parser.js'
-import { buildOtlpPayload } from '../src/sync/otlp.js'
-import { collectUnsentCalls } from '../src/sync/push.js'
 import { setHome } from './setup/home.js'
 
 vi.mock('../src/quota/security.js', async importOriginal => ({
@@ -218,9 +216,7 @@ describe('applyClaudeIdentities on parsed sessions', () => {
     expect(byId).toEqual({ before: 'unattributed', 'during-a': 'Acme Corp', 'during-b': 'Home' })
     expect(identitySplit(projects)!.map(r => r.label).sort()).toEqual(['Acme Corp', 'Home', 'unattributed'])
     expect((await readIdentityLog())!.entries).toHaveLength(2)
-
-    const wire = JSON.stringify(buildOtlpPayload(collectUnsentCalls(projects).allCalls))
-    for (const leak of [hash(ACCOUNT_A), hash(ACCOUNT_B), hash(ORG_A), hash(ORG_B), 'Acme Corp', 'Home', 'unattributed']) expect(wire).not.toContain(leak)
+    // codeburn-corp: the sync wire checks are dropped with `codeburn sync`.
   })
 
   it('leaves non-Claude sessions alone', async () => {

@@ -638,7 +638,7 @@ describe('codeburn status --format menubar-json', () => {
     }
   })
 
-  it('attaches combined local-only usage for --scope combined and omits it for local scope', async () => {
+  it('emits no combined block for --scope combined (codeburn-corp) and omits it for local scope', async () => {
     const home = await mkdtemp(join(tmpdir(), 'codeburn-menubar-combined-'))
 
     try {
@@ -714,43 +714,11 @@ describe('codeburn status --format menubar-json', () => {
         }>
       }
 
-      expect(payload.combined).toBeDefined()
-      expect(payload.combined!.perDevice).toHaveLength(1)
-      const local = payload.combined!.perDevice[0]!
-      const cacheCreateTokens = payload.history.daily.reduce((sum, d) => sum + (d.cacheWriteTokens ?? 0), 0)
-      const cacheReadTokens = payload.history.daily.reduce((sum, d) => sum + (d.cacheReadTokens ?? 0), 0)
-      const totalTokens = payload.current.inputTokens + payload.current.outputTokens + cacheCreateTokens + cacheReadTokens
-
-      expect(local).toMatchObject({
-        id: 'local',
-        local: true,
-        cost: payload.current.cost,
-        calls: payload.current.calls,
-        sessions: payload.current.sessions,
-        inputTokens: payload.current.inputTokens,
-        outputTokens: payload.current.outputTokens,
-        cacheCreateTokens,
-        cacheReadTokens,
-        totalTokens,
-      })
-      expect(payload.combined!.combined).toEqual({
-        cost: payload.current.cost,
-        calls: payload.current.calls,
-        sessions: payload.current.sessions,
-        inputTokens: payload.current.inputTokens,
-        outputTokens: payload.current.outputTokens,
-        cacheCreateTokens,
-        cacheReadTokens,
-        totalTokens,
-        deviceCount: 1,
-        reachableCount: 1,
-      })
-      expect(payload.combinedDevices).toHaveLength(1)
-      expect(payload.combinedDevices![0]).toMatchObject({
-        id: 'local',
-        local: true,
-        payload: { current: { cost: payload.current.cost } },
-      })
+      // codeburn-corp: device sharing is removed, so `--scope combined` emits the
+      // local payload with no `combined` or `combinedDevices` block.
+      expect(payload.current).toBeDefined()
+      expect(payload).not.toHaveProperty('combined')
+      expect(payload).not.toHaveProperty('combinedDevices')
 
       const localResult = runCli([
         'status',
@@ -1516,10 +1484,9 @@ describe('codeburn status --format menubar-json', () => {
         current: { cost: number }
         combined?: { perDevice: unknown[]; combined: { deviceCount: number; reachableCount: number } }
       }
-      expect(payload.combined).toBeDefined()
-      expect(payload.combined!.perDevice).toHaveLength(1)
-      expect(payload.combined!.combined.deviceCount).toBe(1)
-      expect(payload.combined!.combined.reachableCount).toBe(1)
+      // codeburn-corp: no device sharing, so the local payload has no `combined` block.
+      expect(payload.current).toBeDefined()
+      expect(payload).not.toHaveProperty('combined')
     } finally {
       await rm(home, { recursive: true, force: true })
     }

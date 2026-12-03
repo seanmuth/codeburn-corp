@@ -756,17 +756,6 @@ describe('plugin signing and verification: recursive trees and tampering detecti
     }
   })
 
-  it('remote plugin add: no sync config produces error', async () => {
-    // Verify that missing sync config is caught
-    const tempHome = join(tmpDir, 'no-config-home')
-    await mkdir(tempHome, { recursive: true })
-
-    // No sync.json file created, so readSyncConfig returns null
-    const { readSyncConfig } = await import('../src/sync/config.js')
-    const config = readSyncConfig()
-    expect(config).toBeNull()
-  })
-
   it('remote plugin add: rejects tarball with directory traversal entries', async () => {
     // Create a malicious tarball with ../evil.txt entry (path traversal)
     const maliciousTar = createMaliciousTarball('../evil.txt')

@@ -4,8 +4,6 @@ import { join, relative } from 'path'
 import { tmpdir, homedir } from 'os'
 
 import { parseAllSessions } from '../src/parser.js'
-import { collectUnsentCalls } from '../src/sync/push.js'
-import { buildOtlpPayload } from '../src/sync/otlp.js'
 import type { DateRange } from '../src/types.js'
 
 let tmpDir: string
@@ -222,9 +220,7 @@ describe('Claude cwd project paths', () => {
 
     expect(projects).toHaveLength(1)
     expect(projects[0]!.sessions[0]!.workingDirectory).toBeUndefined()
-    const wire = JSON.stringify(buildOtlpPayload(collectUnsentCalls(projects).allCalls))
-    expect(wire).not.toContain('synthetic-cowork-secret')
-    expect(wire).not.toContain('ai.project')
+    // codeburn-corp: the sync wire checks are dropped with `codeburn sync`.
   })
 
   it('does not group sibling projects under a parent directory that merely contains .git', async () => {

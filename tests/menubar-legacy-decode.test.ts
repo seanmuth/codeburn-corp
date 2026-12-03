@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 
 import { buildMenubarPayload, type PeriodData } from '../src/menubar-json.js'
 import { buildLiveSessions } from '../src/live-sessions.js'
-import { summarizeDeviceUsage } from '../src/sharing/host.js'
 
 // Keys each released menubar app decodes as required, per tag. Derived by
 // compiling that tag's MenubarPayload.swift and deleting each key from a full
@@ -46,10 +45,7 @@ function fullPayload() {
     },
     { selectedId: null, options: [{ id: 'a', label: 'A', path: '/a' }, { id: 'b', label: 'B', path: '/b' }] },
   )
-  payload.combined = summarizeDeviceUsage([
-    { id: 'local', name: 'Mac', local: true, payload: payload as never },
-    { id: 'peer', name: 'Peer', local: false, error: 'unreachable' },
-  ])
+  // codeburn-corp: no `combined` block, since device sharing is removed.
   const now = Date.now()
   payload.liveSessions = buildLiveSessions([{ id: 's', provider: 'claude', project: 'vault', branch: null, model: null, contextTokens: null, contextWindow: null, startedMs: now - 60_000, lastActivityMs: now, subagentActivityMs: [] }], now)
   return JSON.parse(JSON.stringify(payload)) as unknown
@@ -73,7 +69,8 @@ describe('menubar payload stays decodable by released menubar apps', () => {
   const payload = fullPayload()
   for (const [tags, paths] of Object.entries(REQUIRED)) {
     it(tags, () => {
-      expect(paths.flatMap(p => missing(payload, p.split('.'), ''))).toEqual([])
+      // codeburn-corp: `combined` (paired devices) is never emitted, so skip its keys.
+      expect(paths.filter(p => !p.startsWith('combined.')).flatMap(p => missing(payload, p.split('.'), ''))).toEqual([])
     })
   }
 })

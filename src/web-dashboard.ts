@@ -12,13 +12,6 @@ import { loadPricing } from './models.js'
 import { buildMenubarPayloadForRange } from './usage-aggregator.js'
 import type { MenubarPayload } from './menubar-json.js'
 import { periodInfoFromQuery, UsageQueryError } from './cli-date.js'
-import { pullDevices, linkRemote } from './sharing/host.js'
-import { browse } from './sharing/discovery.js'
-import { loadOrCreateIdentity } from './sharing/identity.js'
-import { pairingCode } from './sharing/pairing.js'
-import { getSharingDir, loadRemotes, loadShareAlways, saveShareAlways } from './sharing/store.js'
-import { ShareController } from './sharing/share-controller.js'
-import { sanitizeForSharing } from './sharing/sanitize.js'
 import { buildContextTree, findClaudeSession, listRecentTitledSessions, snapshotRows, type ContextTreeResult, type SessionRef } from './context-tree.js'
 import { buildCodexContextTree, findCodexSession, listRecentCodexSessions } from './context-tree-codex.js'
 
@@ -146,14 +139,8 @@ export async function runWebDashboard(opts: {
   await loadPricing()
   const dashDir = resolveDashDir()
 
-  // Sharing this device serves the SANITIZED aggregate (no project names/paths
-  // or per-session detail), unlike the local /api/usage which shows everything.
-  const shareGetUsage = async (q: { period?: string; from?: string; to?: string }) => {
-    const periodInfo = periodInfoFromQuery(q, opts.period)
-    return sanitizeForSharing(await buildMenubarPayloadForRange(periodInfo, { provider: 'all', optimize: false }))
-  }
-  const share = new ShareController(shareGetUsage)
-  if (await loadShareAlways()) await share.start(true).catch(() => {})
+  // codeburn-corp: LAN sharing is removed, so the dashboard never starts a share
+  // server (upstream auto-starts one when "share always" was saved).
 
   // The server is long-lived, so cache this machine's parsed payload (the CLI
   // process cannot). Store the promise before any await so concurrent identical
@@ -265,107 +252,32 @@ export async function runWebDashboard(opts: {
         return
       }
 
-      // This machine plus every paired device, each kept separate. Remote
-      // payloads arrive already sanitized (aggregate numbers only).
+      // codeburn-corp: no paired devices, so /api/devices is this machine only
+      // (the same shape the bootstrap above inlines, so the SPA keeps working).
       if (url.pathname === '/api/devices') {
         const period = url.searchParams.get('period') ?? opts.period
         const provider = url.searchParams.get('provider') ?? opts.provider
         const from = url.searchParams.get('from') ?? opts.from
         const to = url.searchParams.get('to') ?? opts.to
-        let results
+        let payload
         try {
-          results = await pullDevices(() => getLocalPayload(period, provider, from, to), { period, from, to }, hostname(), {})
+          payload = await getLocalPayload(period, provider, from, to)
         } catch (err) {
           if (!(err instanceof UsageQueryError)) throw err
           writeJsonError(res, 400, err.message)
           return
         }
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify({ devices: results }))
+        res.end(JSON.stringify({ devices: [{ id: 'local', name: hostname(), local: true, payload }] }))
         return
       }
 
-      // This device's own identity (name + fingerprint) for the pairing UI.
-      if (url.pathname === '/api/identity') {
-        const id = await loadOrCreateIdentity(getSharingDir())
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify({ name: id.name, fingerprint: id.fingerprint }))
+      // codeburn-corp: device pairing and LAN sharing endpoints are removed.
+      if (url.pathname === '/api/identity' || url.pathname.startsWith('/api/devices/') || url.pathname.startsWith('/api/share/')) {
+        writeJsonError(res, 404, 'device sharing is disabled in codeburn-corp')
         return
       }
 
-      // Discover devices currently sharing on the local network (mDNS). Each
-      // carries the confirm code to match, and whether it is already paired.
-      if (url.pathname === '/api/devices/scan') {
-        const dir = getSharingDir()
-        const id = await loadOrCreateIdentity(dir)
-        const pairedFps = new Set((await loadRemotes(dir)).map((r) => r.fingerprint))
-        const found = await browse(2500)
-        const list = found
-          .filter((d) => d.fingerprint !== id.fingerprint)
-          .map((d) => ({
-            name: d.name,
-            host: d.host,
-            port: d.port,
-            fingerprint: d.fingerprint,
-            code: pairingCode(id.fingerprint, d.fingerprint),
-            paired: pairedFps.has(d.fingerprint),
-          }))
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify({ found: list }))
-        return
-      }
-
-      // Pair with a chosen discovered device. Blocks until the other device
-      // approves (or declines / times out), then stores the link.
-      if (url.pathname === '/api/devices/pair' && req.method === 'POST') {
-        if (!(req.headers['content-type'] ?? '').includes('application/json')) {
-          res.writeHead(415, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ ok: false, error: 'content-type must be application/json' }))
-          return
-        }
-        const body = JSON.parse((await readBody(req)) || '{}') as { name: string; host: string; port: number; fingerprint: string }
-        try {
-          const device = await linkRemote(body)
-          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ ok: true, name: device.name }))
-        } catch (err) {
-          res.writeHead(409, { 'content-type': 'application/json; charset=utf-8' })
-          res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }))
-        }
-        return
-      }
-
-      // Share-this-device controls. Status carries the pending pairing requests
-      // so the SPA can poll one endpoint and surface approvals in the browser.
-      if (url.pathname === '/api/share/status') {
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify(await share.status()))
-        return
-      }
-      if (url.pathname === '/api/share/start' && req.method === 'POST') {
-        const body = JSON.parse((await readBody(req)) || '{}') as { always?: boolean }
-        let startError: string | undefined
-        try {
-          await share.start(!!body.always)
-          await saveShareAlways(!!body.always)
-        } catch (err) {
-          // e.g. EADDRINUSE when a CLI `codeburn share` already holds the port.
-          startError = err instanceof Error ? err.message : String(err)
-        }
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ...(await share.status()), error: startError }))
-        return
-      }
-      if (url.pathname === '/api/share/stop' && req.method === 'POST') {
-        await share.stop()
-        await saveShareAlways(false)
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify(await share.status()))
-        return
-      }
-      // Session ids are resolved against the discovered session files only,
-      // never joined into a path from user input, and responses never carry
-      // local file paths.
       if (url.pathname === '/api/context/sessions') {
         const provider = url.searchParams.get('provider') ?? 'claude'
         if (provider !== 'claude' && provider !== 'codex') {
@@ -406,13 +318,7 @@ export async function runWebDashboard(opts: {
         return
       }
 
-      if (url.pathname === '/api/share/approve' && req.method === 'POST') {
-        const body = JSON.parse((await readBody(req)) || '{}') as { id?: string; approve?: boolean }
-        const ok = typeof body.id === 'string' && share.resolvePending(body.id, !!body.approve)
-        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok }))
-        return
-      }
+
 
       if (!dashDir) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -468,10 +374,7 @@ export async function runWebDashboard(opts: {
   process.stdout.write(`\n  CodeBurn dashboard at ${url}\n  Press Ctrl+C to stop.\n\n`)
   if (opts.open) openBrowser(url)
 
-  // Withdraw the mDNS advertisement and close the share server cleanly on exit.
-  process.on('SIGINT', () => {
-    void share.stop().finally(() => process.exit(0))
-  })
+  process.on('SIGINT', () => process.exit(0))
 
   return server
 
