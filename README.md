@@ -13,7 +13,7 @@ This is a narrowly scoped fork of [CodeBurn](https://github.com/getagentseal/cod
 
 **The principle.** On a machine that holds customer data, developer tools should be pinned to a reviewed version, should only open network listeners or move data off the machine when that's clearly needed, and shouldn't self-update past a review.
 
-Full list of changes, build and install steps, and the upstream update process: [CODEBURN-CORP.md](CODEBURN-CORP.md). The whole change is one commit against the base tag: [`v0.9.28...main`](https://github.com/seanmuth/codeburn-corp/compare/v0.9.28...main).
+Full list of changes, build and install steps, and the upstream update process: [CODEBURN-CORP.md](CODEBURN-CORP.md). Every change is in the commits on top of the base tag: [`v0.9.28...main`](https://github.com/seanmuth/codeburn-corp/compare/v0.9.28...main).
 
 ---
 
