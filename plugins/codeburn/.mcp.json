@@ -2,8 +2,8 @@
   "mcpServers": {
     "codeburn": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "codeburn@0.9.28", "mcp"]
+      "command": "codeburn",
+      "args": ["mcp"]
     }
   }
 }

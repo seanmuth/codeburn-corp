@@ -15,6 +15,8 @@ An internal fork of [CodeBurn](https://github.com/getagentseal/codeburn), based 
 | `codeburn plugin add <name>` (remote) | Downloaded plugins from the sync org receiver | Authenticated with the sync OAuth token. Local-path installs still work |
 | `codeburn update` | Self-update | It would install upstream `codeburn@latest` over this fork and pull app binaries from GitHub. Set `CODEBURN_CORP_ALLOW_UPDATE=1` to bypass |
 
+Changed: the bundled Claude Code plugin (`plugins/codeburn/.mcp.json`) now runs the installed `codeburn mcp`. Upstream's runs `npx -y codeburn@<version> mcp`, which fetches upstream CodeBurn from npm.
+
 Modules and dependencies removed:
 - `src/sharing/*`
 - `src/sync/*`, except `otlp.ts` (a pure payload builder still used by work units and the plugin exporter)
@@ -35,8 +37,11 @@ Tests that only covered the removed features are deleted. Tests that checked the
 npm ci --ignore-scripts
 npm run build        # CLI + dashboard; `npm run build:cli` for the CLI only
 npm test
-npm install -g .     # installs the `codeburn` command from this checkout
+npm pack             # -> codeburn-corp-<version>.tgz
+npm install -g ./codeburn-corp-<version>.tgz
 ```
+
+Install the packed tarball rather than `npm install -g .`, which symlinks the checkout so the installed build changes with every pull. Claude Code setup (MCP server, plugin, Guard) is in the README's "Install this fork" section.
 
 `"private": true` in `package.json` blocks an accidental `npm publish`.
 

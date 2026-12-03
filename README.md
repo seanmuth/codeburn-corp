@@ -15,6 +15,54 @@ This is a narrowly scoped fork of [CodeBurn](https://github.com/getagentseal/cod
 
 Full list of changes, build and install steps, and the upstream update process: [CODEBURN-CORP.md](CODEBURN-CORP.md). Every change is in the commits on top of the base tag: [`v0.9.28...codeburn-corp`](https://github.com/seanmuth/codeburn-corp/compare/v0.9.28...codeburn-corp).
 
+
+## Install this fork and use it with Claude Code
+
+Build from source, then install the packed tarball globally. CodeBurn needs Node.js 22.15+.
+
+```bash
+git clone https://github.com/seanmuth/codeburn-corp.git
+cd codeburn-corp                 # default branch: codeburn-corp
+npm ci --ignore-scripts
+npm run build                    # CLI + web dashboard
+npm test                         # optional
+
+npm uninstall -g codeburn        # if upstream CodeBurn is installed: both provide the `codeburn` command
+npm pack                         # -> codeburn-corp-0.9.28-corp.1.tgz
+npm install -g ./codeburn-corp-0.9.28-corp.1.tgz
+
+which codeburn && codeburn --version   # expect 0.9.28-corp.1
+```
+
+- Install the **tarball**, not `npm install -g .`. Installing a folder symlinks the checkout, so a later `git pull` would silently change the installed build.
+- Run **`codeburn`**, not `npx codeburn`. `npx` downloads upstream CodeBurn from npm.
+
+**In Claude Code**, pick one of these:
+
+- **MCP server only** (usage tools inside Claude Code):
+
+  ```bash
+  claude mcp add --scope user codeburn -- codeburn mcp
+  ```
+
+- **The plugin** (the MCP server plus `/codeburn:cost`), from this fork's marketplace:
+
+  ```
+  /plugin marketplace add seanmuth/codeburn-corp
+  /plugin install codeburn@codeburn
+  ```
+
+  This fork's plugin runs the installed `codeburn mcp`. The upstream plugin runs `npx -y codeburn@<version> mcp`, which fetches upstream from npm. If you added the upstream marketplace before, remove that plugin and marketplace first: they share the name `codeburn`.
+
+**Optional: Guard** (spending caps and loop stops through Claude Code hooks):
+
+```bash
+codeburn guard install --global   # writes hooks into ~/.claude/settings.json
+```
+
+The hooks run `codeburn guard hook <event>` with whichever `codeburn` comes first on your `PATH`, so check that `which codeburn` resolves to this build.
+
+**Updating:** pull the `codeburn-corp` branch, review what changed, then rebuild, re-pack and reinstall the tarball. `codeburn update` is disabled in this fork.
 ---
 
 <table align="center">
