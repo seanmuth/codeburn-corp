@@ -1,3 +1,22 @@
+# codeburn-corp: why this fork exists
+
+This is a narrowly scoped fork of [CodeBurn](https://github.com/getagentseal/codeburn) `v0.9.28`, meant for corporate laptops where endpoint security watches what developer tools do. It isn't a criticism of CodeBurn. Upstream's report and dashboard features are unchanged here, and the upstream README follows below.
+
+**How it started.** An endpoint-security alert flagged a terminal status-line tool reading the macOS Keychain. The tool was reading the Claude Code OAuth token to show subscription usage. That led to a source review of the other AI-usage tools in use on the machine, CodeBurn included. The review found that CodeBurn's default report reads local session logs and makes no authenticated network calls. Several opt-in commands, though, go further than a single-user corporate laptop should allow:
+
+- **`share` / `devices`:** start a server on all network interfaces (`0.0.0.0`) with a self-signed certificate and advertise it on the local network over mDNS. The web dashboard could also start this server automatically when "share always" had been saved.
+- **`sync`:** authenticates to a remote receiver and pushes usage data off the machine. It stored its refresh token with `security add-generic-password -w <token>`, which exposes the token in the process arguments, where other local processes and endpoint logs can see it.
+- **Remote `plugin add <name>`:** downloads plugins using the sync token.
+- **`update`:** self-updates to upstream `codeburn@latest`, which would silently replace a reviewed build.
+
+**What this fork does.** It removes those four features (and their dependencies, `bonjour-service` and `selfsigned`), renames the package `codeburn-corp`, and marks it private so it can't be published by accident. It changes nothing else. `quota` is intentionally kept: it reads the same Keychain item as the status-line tool, but only when you run it.
+
+**The principle.** On a machine that holds customer data, developer tools should be pinned to a reviewed version, should only open network listeners or move data off the machine when that's clearly needed, and shouldn't self-update past a review.
+
+Full list of changes, build and install steps, and the upstream update process: [CODEBURN-CORP.md](CODEBURN-CORP.md). The whole change is one commit against the base tag: [`v0.9.28...main`](https://github.com/seanmuth/codeburn-corp/compare/v0.9.28...main).
+
+---
+
 <table align="center">
   <tr>
     <td align="center" valign="middle">
